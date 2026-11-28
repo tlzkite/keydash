@@ -391,6 +391,9 @@ uv run pytest -q tests     # all tests, about 10 minutes, no key needed
 uv run ruff check .
 ```
 
+The tests need `gpg` and `gpgv` (GnuPG): they make throwaway OpenPGP keys to
+sign test certificate files.
+
 GitHub Actions (`.github/workflows/tests.yml`) runs ruff and the whole suite on
 every push and pull request, once for each ykman layout (5.2.1, 5.5.1, 5.9.2).
 
@@ -408,6 +411,13 @@ every push and pull request, once for each ykman layout (5.2.1, 5.5.1, 5.9.2).
   key with defaults, a locked OATH key, two and three keys, no key, and no
   pcscd. The tests stub `wl-copy`, use a temporary settings folder, and check
   that no PIN or password ever reaches ykman's command line.
+- `tests/test_genuine.py` checks the authenticity check against a made-up
+  certificate hierarchy shaped like Yubico's: FIDO2 attestation, the PIV
+  attestation and its signed challenge, and counterfeits that must fail.
+- `tests/test_pki_signature.py` checks the OpenPGP signature rules for Yubico's
+  certificates: tampered or unsigned files, other keys, revoked and expired keys,
+  and what `-u` saves or refuses. It also checks that the shipped files carry
+  Yubico's real signature.
 
 ## License
 
