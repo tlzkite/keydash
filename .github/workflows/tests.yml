@@ -3,9 +3,13 @@
 # The tests use tests/fake_ykman.py and never need a YubiKey.
 name: tests
 
+# A push or pull request that changes only Markdown or the license skips the run;
+# no test reads them. workflow_dispatch runs it by hand.
 on:
   push:
+    paths-ignore: ["**.md", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "LICENSE"]
   workflow_dispatch:
 
 permissions:
