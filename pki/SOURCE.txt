@@ -1,0 +1,18 @@
+These files are Yubico's, copied unmodified from https://developers.yubico.com/PKI/
+on 2026-11-28. They are Yubico's published CA certificates for verifying YubiKey
+attestations, and they are not covered by keydash's license.
+
+- yubico-ca-certs.txt: the root certificates.
+- yubico-ca-certs.txt.sig: Yubico's OpenPGP signature of that file, by the key
+  57A9 DEED 4C6D 962A 923B  B691 816F 3ED9 9921 835E, which Yubico lists at
+  https://developers.yubico.com/Software_Projects/Software_Signing.html
+  Check it with: gpg --import yubico-signing-key.asc, then
+  gpg --verify yubico-ca-certs.txt.sig yubico-ca-certs.txt
+- yubico-intermediate.pem: the intermediate certificates (not signed; each one is
+  signed by its issuing CA).
+- yubico-signing-key.asc: Yubico's public key above, from
+  https://keys.openpgp.org/vks/v1/by-fingerprint/57A9DEED4C6D962A923BB691816F3ED99921835E
+
+keydash uses the roots only while gpgv finds Yubico's signature of them good,
+checking every time it reads them. keydash -u downloads newer copies to
+$XDG_DATA_HOME/keydash/pki/ and saves them only if the signature checks out.

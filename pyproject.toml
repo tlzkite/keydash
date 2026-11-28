@@ -1,0 +1,43 @@
+[project]
+name = "keydash"
+version = "26.11.7"
+description = "Terminal dashboard and manager for YubiKeys on Linux, built on top of ykman"
+readme = "README.md"
+requires-python = ">=3.15"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+
+# ykman (yubikey-manager) is needed at run time but is not a Python dependency:
+# keydash runs the ykman found on PATH or given with --ykman (Ubuntu's package,
+# Yubico's PPA, uv tool install or Homebrew). The floors below are minimums;
+# uv.lock pins the versions the tests run on.
+dependencies = [
+    "cryptography>=46",
+    "fido2>=2.2.1",
+    "rich>=15.0",
+    "textual>=8.2.8",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+# Everything runs on the uv environment's Python (the launcher re-runs itself
+# there before doing anything), so lint for the same version.
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B", "UP", "I"]
+
+[tool.pyright]
+# Point editors at the uv venv so textual and the sibling modules resolve.
+venvPath = "."
+venv = ".venv"
+extraPaths = [".", "tests"]

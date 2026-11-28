@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Lint and the full test suite, once for each ykman output layout keydash reads.
+# The tests use tests/fake_ykman.py and never need a YubiKey.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (ykman ${{ matrix.ykman }} layout)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ykman: ["5.2.1", "5.5.1", "5.9.2"]
+    steps:
+      # Pinned to release commits: actions/checkout v7.0.1, astral-sh/setup-uv v10.3.3.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          enable-cache: true
+      # gpgv checks Yubico's signature of its roots; the tests also use gpg to make
+      # throwaway signing keys. Usually on the runner already; this makes it certain.
+      - name: GnuPG
+        run: |
+          command -v gpg >/dev/null && command -v gpgv >/dev/null \
+            || { sudo apt-get update && sudo apt-get install -y gnupg gpgv; }
+          gpg --version | head -1
+      - name: Set up Python 3.15 and the locked dependencies
+        run: |
+          uv python install 3.15
+          uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Tests
+        env:
+          FAKE_YK_VERSION: ${{ matrix.ykman }}
+          TERM: xterm-256color
+        run: uv run pytest -q tests

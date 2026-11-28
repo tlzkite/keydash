@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""
+Name:    keydash
+Purpose: Terminal dashboard for YubiKeys on Linux (device info, security checkup, firmware advisories, OATH codes and accounts, PINs, passkeys, PIV keys and certificates, OTP slots, OpenPGP touch policies, resets), built on ykman.
+Usage:   keydash [options]
+Requires: ykman (yubikey-manager), uv (every command runs in the project's uv environment:
+          Python 3.15 and textual from pyproject.toml, created on first run)
+Exit codes:
+  0 success
+  1 unexpected error; --check found a problem; -u could not finish (Yubico's
+    index unreadable, nothing to save, a save failed, or Yubico's certificates
+    could not be updated); --list-advisories found the advisory data unusable
+  2 bad arguments, or no interactive terminal
+  3 ykman not found
+  4 the uv environment (uv, Python 3.15, textual) is not available
+  130 interrupted
+"""
+
+import argparse
+import os
+import shutil
+import sys
+from typing import NoReturn
+
+# The name it was started as, kept across the re-run in the uv environment.
+SCRIPT_NAME = os.environ.get("KEYDASH_NAME") or os.path.basename(sys.argv[0])
+VERSION = "26.11.7"
+HERE = os.path.dirname(os.path.realpath(__file__))
+REEXEC_ENV = "KEYDASH_UV_ENV"
+DEFAULT_THEME = "tokyo-night"
+# Raw URL of the curated advisories.json that -u downloads (this repo's copy).
+# KEYDASH_ADVISORIES_URL overrides it; set that empty to skip the download.
+ADVISORIES_URL = "https://raw.githubusercontent.com/tlzkite/keydash/main/advisories.json"
+INDEX_URL = "https://www.yubico.com/support/security-advisories/"
+
+# ---- color: tty-aware, honors --color, NO_COLOR, FORCE_COLOR -----------------
+# Precedence: --color always|never > NO_COLOR > FORCE_COLOR > is the stream a tty.
+COLOR_MODE = "auto"
+
+
+def color_enabled(stream) -> bool:
+    if COLOR_MODE == "always":
+        return True
+    if COLOR_MODE == "never":
+        return False
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR", "") not in ("", "0"):
+        return True
+    return hasattr(stream, "isatty") and stream.isatty()
+
+
+class Palette:
+    CODES = {
+        "rst": "\033[0m", "bld": "\033[1m", "dim": "\033[2m",
+        "red": "\033[31m", "grn": "\033[32m", "yel": "\033[33m",
+        "blu": "\033[34m", "cyn": "\033[36m",
+    }
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def __getattr__(self, name):
+        code = Palette.CODES.get(name)
+        if code is None:
+            raise AttributeError(name)
+        return code if color_enabled(self.stream) else ""
+
+
+C = Palette(sys.stdout)
+E = Palette(sys.stderr)
+
+
+def prescan_color(argv: list[str]) -> None:
+    """Set COLOR_MODE before argparse so early errors honor --color."""
+    global COLOR_MODE
+    prev = ""
+    for a in argv:
+        if a.startswith("--color="):
+            COLOR_MODE = a.split("=", 1)[1]
+        elif prev == "--color":
+            COLOR_MODE = a
+        prev = a
+    if COLOR_MODE not in ("auto", "always", "never"):
+        COLOR_MODE = "auto"
+        die("invalid --color value (expected auto, always, or never)", 2)
+
+
+def err(msg: str) -> None:
+    sys.stdout.flush()  # keep the report and the error in order when both are piped
+    print(f"{E.red}error:{E.rst} {msg}", file=sys.stderr)
+
+
+def die(msg: str, code: int = 1) -> NoReturn:
+    err(msg)
+    sys.exit(code)
+
+
+# ---- help and version ----------------------------------------------------------
+def usage() -> str:
+    h = f"{C.bld}{C.cyn}"
+    r = C.rst
+    d = C.dim
+    y = C.yel
+    url = os.environ.get("KEYDASH_ADVISORIES_URL", ADVISORIES_URL) or "none"
+    nvd = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve}"
+    pki = "https://developers.yubico.com/PKI/"  # ykgenuine.PKI_BASE_URL
+    signer = "57A9 DEED 4C6D 962A 923B B691 816F 3ED9 9921 835E"  # ykgenuine.YUBICO_SIGNER
+    return f"""
+{C.bld}{C.blu}{SCRIPT_NAME}{r} {d}{VERSION}{r}
+
+  Terminal dashboard for YubiKeys on Linux, built on top of ykman.
+
+  Shows device details, which applications are on over USB and NFC, a security
+  checkup, published Yubico firmware advisories that match each key, live OATH
+  (TOTP) codes you can copy, FIDO2 passkeys, PIV slots and certificates,
+  OpenPGP, OTP slots, and YubiHSM Auth credentials.
+
+  It changes a key only when you ask: OATH accounts (add, rename, delete),
+  FIDO2 passkeys (delete) and the FIDO2 PIN, the PIV PIN and PUK (including
+  resetting a blocked PIN with the PUK), the PIV management key (protected by
+  the PIN), PIV keys and certificates (generate, self-signed certificate or
+  request, import, delete), OpenPGP touch policies, the OATH password, and
+  which applications are on over USB and NFC. OTP slots can be programmed
+  (static password, challenge-response, HOTP, Yubico OTP), deleted and swapped.
+  Each application can be reset to factory settings (you type the key's serial
+  to confirm). It can also check that a key is genuine, by its attestation
+  against Yubico's root certificates.
+
+{h}Usage:{r}
+  {SCRIPT_NAME} [options]
+
+{h}Options:{r}
+  -d, --device SERIAL   Select this key at start {d}(optional, default: first key found){r}
+      --ykman PATH      ykman executable to use {d}(optional, default: ykman){r}
+      --theme NAME      Color theme, for example tokyo-night, nord, dracula,
+                        gruvbox, catppuccin-mocha, textual-light
+                        {d}(optional, for this run; default: the last theme picked
+                        in the dashboard with ctrl+p, else {DEFAULT_THEME}){r}
+      --check           Check dependencies and connected keys (including firmware
+                        advisories), then exit {d}(optional){r}
+      --list-advisories Show everything in the advisory data in use (every
+                        advisory, the affected keys and versions), whatever keys
+                        are connected, then exit {d}(optional){r}
+  -u, --update-advisories
+                        Update the firmware advisory data, then exit: download the
+                        curated file when a URL is set, then add any advisory on
+                        yubico.com that the data does not cover yet. If the data
+                        does not load and no download is available, it is rebuilt
+                        from yubico.com alone. Then reads CVSS scores from NIST's
+                        NVD and refreshes Yubico's attestation certificates,
+                        saving them only if Yubico's OpenPGP signature checks out
+                        {d}(optional){r}
+      --advisories-url URL
+                        Where -u downloads advisories.json from
+                        {d}(optional, default: {url}){r}
+      --color WHEN      auto, always, or never {d}(optional, default: auto){r}
+  -h, --help            Show this help and exit {d}(optional){r}
+  -v, --version         Show version and exit {d}(optional){r}
+
+{h}Keys in the dashboard:{r}
+  1-7                   Overview, OATH, FIDO2, PIV, OpenPGP, OTP, HSM Auth
+  r                     Reload everything from the key
+  /                     Filter OATH accounts
+  enter, c              Copy the selected OATH code (touch and HOTP codes are
+                        generated on demand; on a HOTP account enter makes a new
+                        code and c copies the one shown)
+  u                     Unlock OATH with its password
+  n                     Add an OATH account (paste an otpauth:// link or type it)
+  delete                Delete the selected OATH account (asks you to type its name)
+  p                     Show FIDO2 passkeys (asks for the FIDO2 PIN)
+  a                     Actions for the current tab (on Overview: every action
+                        except resets and those for a selected row)
+  ctrl+p                Command palette (themes and more)
+  l                     Show the ykman commands that were run
+  ?                     Help
+  q                     Quit (asks first while a change is being written)
+
+{h}Requirements:{r}
+  ykman                 yubikey-manager 5.2.1 or later on PATH {y}(required){r}
+  uv                    Every command runs in the project's Python 3.15
+                        environment, which uv creates with textual on first run
+                        {y}(required){r}
+  pcscd                 Needed for OATH, PIV, OpenPGP and HSM Auth {d}(recommended){r}
+  gpgv                  Checks Yubico's signature of its root certificates; the
+                        authenticity check needs it {d}(recommended){r}
+  wl-copy, xclip, xsel  Clipboard support {d}(optional, falls back to OSC 52){r}
+
+{h}Files:{r}
+  advisories.json       Firmware advisory data shipped next to this script
+  $XDG_DATA_HOME/keydash/advisories.json
+                        Local copy written by -u; used when it is at least as new
+                        as the shipped file {d}(default: ~/.local/share){r}
+  pki/                  Yubico's attestation root and intermediate certificates,
+                        the roots' OpenPGP signature, and Yubico's signing key,
+                        shipped next to this script. Only signatures by the key
+                        {signer} count
+  $XDG_DATA_HOME/keydash/pki/
+                        Newer copies written by -u {d}(default: ~/.local/share){r}
+                        A copy of the roots is used only while Yubico's signature
+                        of it checks out
+  $XDG_CONFIG_HOME/keydash/settings.json
+                        Saved settings (the theme) {d}(default: ~/.config){r}
+  $XDG_STATE_HOME/keydash/touch.json
+                        OATH accounts known to need a touch, as hashes of key
+                        serial and account name {d}(default: ~/.local/state){r}
+
+{h}Environment:{r}
+  NO_COLOR              Disable color when set
+  FORCE_COLOR           Force color when set (and not 0)
+  KEYDASH_ADVISORIES_URL
+                        Curated advisories.json that -u downloads; empty skips
+                        the download {d}(default: ADVISORIES_URL in this script){r}
+  KEYDASH_NVD_URL       NVD CVE API address that -u reads CVSS scores from, with
+                        {{cve}} for the CVE id
+                        {d}(default: {nvd}){r}
+  KEYDASH_PKI_URL       Folder URL -u reads Yubico's certificates from
+                        {d}(default: {pki}){r}
+  KEYDASH_SIGNING_KEY_URL
+                        Where -u refreshes Yubico's signing key from; it is used
+                        only if its fingerprint is the pinned one
+                        {d}(default: keys.openpgp.org){r}
+  KEYDASH_ADVISORY_INDEX_URL
+                        Yubico advisory index that -u reads
+                        {d}(default: the data's index_url, else {INDEX_URL}){r}
+  PCSCLITE_CSOCK_NAME   pcscd socket ykman uses {d}(default: /run/pcscd/pcscd.comm
+                        when it exists, so a Homebrew ykman finds pcscd){r}
+  UV_PROJECT_ENVIRONMENT
+                        uv's environment folder, if not .venv here {d}(default: .venv){r}
+
+{h}Order of operations:{r}
+  1. {SCRIPT_NAME} -u          refresh advisory data and Yubico's certificates (now and then)
+  2. {SCRIPT_NAME} --check     confirm dependencies and your keys are found
+  3. {SCRIPT_NAME}             open the dashboard
+"""
+
+
+def version_text() -> str:
+    return f"\n{C.bld}{C.blu}{SCRIPT_NAME}{C.rst} {VERSION}"
+
+
+class Parser(argparse.ArgumentParser):
+    """argparse with our help text and colored errors on stderr."""
+
+    def print_help(self, file=None):  # noqa: ARG002
+        print(usage())
+
+    def error(self, message) -> NoReturn:
+        die(f"{message} (see --help)", 2)
+
+
+def build_parser() -> Parser:
+    p = Parser(prog=SCRIPT_NAME, add_help=False, allow_abbrev=False)
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("-v", "--version", action="store_true")
+    p.add_argument("--color", choices=("auto", "always", "never"), default="auto")
+    p.add_argument("-d", "--device", metavar="SERIAL")
+    p.add_argument("--ykman", default="ykman")
+    p.add_argument("--theme")
+    p.add_argument("--check", action="store_true")
+    p.add_argument("-u", "--update-advisories", action="store_true")
+    p.add_argument("--advisories-url", metavar="URL")
+    p.add_argument("--list-advisories", action="store_true")
+    return p
+
+
+# ---- shared output for --check and -u ---------------------------------------------
+TAG_WIDTH = 4
+LABEL_WIDTH = 11
+
+
+def section(title: str) -> None:
+    print(f"\n{C.bld}{C.cyn}=== {title} ==={C.rst}\n")
+
+
+def tag(level: str) -> str:
+    text, color = {"good": ("ok", C.grn), "warn": ("warn", C.yel), "bad": ("FAIL", C.red),
+                   "": ("", "")}[level]
+    return f"{color}{text:>{TAG_WIDTH}}{C.rst}"
+
+
+def row(level: str, label: str, text: str) -> None:
+    print(f"  {tag(level)}  {C.bld}{label:<{LABEL_WIDTH}}{C.rst} {text}")
+
+
+def more(text: str) -> None:
+    """A continuation line under row()'s text, indented 2 more spaces."""
+    print(f"  {'':{TAG_WIDTH}}  {'':{LABEL_WIDTH}}   {text}")
+
+
+def load_core():
+    sys.path.insert(0, HERE)
+    import ykcore
+
+    return ykcore
+
+
+def advisory_summary(data) -> tuple[str, str]:
+    """(level, text) describing the advisory data in use."""
+    if data.error:
+        return "warn", data.error
+    text = f"{len(data.advisories)} firmware advisories, reviewed {data.reviewed}"
+    if data.checked:
+        text += f", checked {data.checked}"
+    text += f" ({data.origin})"
+    if data.is_stale():
+        return "warn", f"{text}, {data.age_days()} days old; run {SCRIPT_NAME} -u"
+    if data.needs_review:
+        return "warn", f"{text}; {len(data.needs_review)} need a manual look"
+    return "good", text
+
+
+# ---- --check -------------------------------------------------------------------
+def pcscd_status() -> tuple[str, str]:
+    """('good'|'warn', text). Looks for the pcscd socket or a running daemon."""
+    for sock in ("/run/pcscd/pcscd.comm", "/var/run/pcscd/pcscd.comm"):
+        if os.path.exists(sock):
+            return "good", f"socket present ({sock})"
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/comm") as f:
+                    if f.read().strip() == "pcscd":
+                        return "good", f"running (pid {pid})"
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return "warn", "not running; OATH, PIV, OpenPGP and HSM Auth need it " \
+                   "(sudo systemctl enable --now pcscd.socket)"
+
+
+def clipboard_tool() -> str:
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        return "wl-copy"
+    if os.environ.get("DISPLAY"):
+        for tool in ("xclip", "xsel"):
+            if shutil.which(tool):
+                return tool
+    return ""
+
+
+def run_check(ykman_exe: str) -> int:
+    ykcore = load_core()
+    yk = ykcore.Ykman(ykman_exe)
+    problems = 0
+    dep_warnings = 0
+
+    def dep(level: str, label: str, text: str) -> None:
+        nonlocal problems, dep_warnings
+        problems += level == "bad"
+        dep_warnings += level == "warn"
+        row(level, label, text)
+
+    print(f"\n{C.bld}{C.blu}{SCRIPT_NAME} --check{C.rst}")
+    section("DEPENDENCIES CHECK")
+    path = yk.path()
+    if not path:
+        dep("bad", "ykman", f"'{ykman_exe}' not found on PATH (install yubikey-manager)")
+        print()
+        err(f"ykman not found ('{ykman_exe}')")
+        return 3
+    res = yk.run("--version", timeout=15)
+    ver = res.out.strip().replace("YubiKey Manager (ykman) version: ", "")
+    if res.ok:
+        limits = ykcore.ykman_limits(yk.version())
+        too_old = limits and limits[0].startswith("older than")
+        dep("warn" if too_old else "good", "ykman", f"{ver} ({path})")
+        for limit in limits:
+            more(f"{C.dim}{limit}{C.rst}")
+    else:
+        dep("bad", "ykman", f"{path} failed: {res.message()}")
+    level, text = pcscd_status()
+    dep(level, "pcscd", text)
+    tool = clipboard_tool()
+    dep("good" if tool else "warn", "clipboard",
+        tool or "no wl-copy/xclip/xsel; copying uses OSC 52 (terminal support varies)")
+    uv = shutil.which("uv")
+    dep("good" if uv else "bad", "uv", uv or "not found")
+    dep("good", "python", f"{sys.version.split()[0]} ({sys.executable})")
+    advisories = ykcore.load_best_advisories()
+    level, text = advisory_summary(advisories)
+    dep(level, "advisories", text)
+    for item in advisories.needs_review:
+        more(f"{C.yel}{item.get('id', '?')}{C.rst} could not be read automatically: "
+             f"{C.dim}{item.get('url', '')}{C.rst}")
+    import ykgenuine
+
+    pki = ykgenuine.load_pki()
+    if pki.error:
+        dep("warn", "certs", f"Yubico's certificates are not usable ({pki.error}); "
+                             f"the genuineness check needs them: run {SCRIPT_NAME} -u")
+    else:
+        dep("good", "certs", f"Yubico: {len(pki.roots)} roots, {len(pki.intermediates)} "
+                             f"intermediates ({pki.origin} copy)")
+        more(f"{C.dim}the {len(pki.roots)} roots: one file ({ykgenuine.ROOTS_FILE}), "
+             f"{pki.signed}{C.rst}")
+        more(f"{C.dim}the {len(pki.intermediates)} intermediates: not PGP-signed; each one "
+             f"chains by X.509 signature to those roots{C.rst}")
+    if pki.local_problem:
+        dep("warn", "certs", f"left out the copy -u saved: {pki.local_problem}; "
+                             f"run {SCRIPT_NAME} -u")
+
+    section("CONNECTED YUBIKEYS")
+    res = yk.run("list", timeout=20)
+    devices = ykcore.parse_list(res.out) if res.ok else []
+    if not res.ok:
+        row("bad", "", f"ykman list failed: {res.message()}")
+        problems += 1
+    elif not devices:
+        row("warn", "", "no YubiKey connected")
+        dep_warnings += 1
+    name_w = max((len(d.name) for d in devices), default=0)
+    keys_hit = 0
+    matches = 0
+    for n, dev in enumerate(devices):
+        if n:
+            print()
+        hits = [] if advisories.error else advisories.for_device(dev.name, dev.firmware)
+        keys_hit += bool(hits)
+        matches += len(hits)
+        level = "bad" if dev.access_denied else "warn" if hits else "good"
+        problems += dev.access_denied
+        sn = f"serial {dev.serial}" if dev.serial else "no serial visible"
+        line = (f"{C.bld}{dev.name:<{name_w}}{C.rst}  {sn:<15}  fw {dev.firmware or '?':<6}  "
+                f"{C.dim}{dev.mode}{C.rst}")
+        if dev.access_denied:
+            line += f"  {C.red}access denied{C.rst}"
+        print(f"  {tag(level)}  {line}")
+        pad = f"  {'':{TAG_WIDTH}}    "
+        if not hits:
+            print(f"{pad}{C.dim}no published firmware advisories{C.rst}")
+            continue
+        word = "advisory" if len(hits) == 1 else "advisories"
+        print(f"{pad}{len(hits)} firmware {word}:")
+        for adv in hits:
+            sev = adv.label  # Yubico's own severity text
+            cve = ", ".join(adv.cves) or "no CVE"
+            print(f"{pad}  {C.yel}{adv.id:<11}{C.rst}  {sev:<9}  {cve:<15}  {adv.title}")
+            note = "  (read from yubico.com automatically)" if adv.auto else ""
+            score = adv.headline_score() or (
+                "no CVSS score on NVD yet" if adv.cves else "no CVE, so no CVSS score")
+            print(f"{pad}  {'':11}  {'':9}  {'':15}  {score}")
+            print(f"{pad}  {'':11}  {'':9}  {'':15}  {C.dim}{adv.url}{note}{C.rst}")
+
+    print()
+    if problems:
+        err(f"{problems} problem(s) found")
+        return 1
+    parts = []
+    if dep_warnings:
+        parts.append(f"{dep_warnings} warning(s) above")
+    if keys_hit:
+        word = "match" if matches == 1 else "matches"
+        parts.append(f"{keys_hit} of {len(devices)} keys are listed in firmware advisories "
+                     f"({matches} {word})")
+    if parts:
+        print(f"{C.grn}No problems found.{C.rst} {C.yel}{'; '.join(parts)}.{C.rst}")
+    else:
+        print(f"{C.grn}All checks passed.{C.rst}")
+    return 0
+
+
+# ---- --list-advisories -----------------------------------------------------------
+def run_list_advisories() -> int:
+    """Everything in the advisory data in use, whatever keys are connected."""
+    ykcore = load_core()
+    print(f"\n{C.bld}{C.blu}{SCRIPT_NAME} --list-advisories{C.rst}")
+    section("ADVISORY DATA")
+    data = ykcore.load_best_advisories()
+    level, text = advisory_summary(data)
+    if data.error:
+        row("bad", "in use", data.error)
+        print()
+        err(f"the advisory data is not usable; run {SCRIPT_NAME} -u to repair it")
+        return 1
+    row(level, "in use", text)
+    more(f"{C.dim}{data.path}{C.rst}")
+
+    def newest_first(ysa_id: str) -> tuple[int, int]:
+        return ykcore.ysa_key(ysa_id) or (0, 0)
+
+    tones = {"error": C.red, "warning": C.yel, "primary": C.cyn}
+    section(f"FIRMWARE ADVISORIES ({len(data.advisories)})")
+    for a in sorted(data.advisories, key=lambda x: newest_first(x.id), reverse=True):
+        ids = " ".join([a.id, *a.cves])
+        print(f"  {tones.get(a.tone, '')}{C.bld}{a.label}{C.rst}  {C.bld}{ids}{C.rst}  "
+              f"{a.title}")
+        facts = [f"published {a.published}" if a.published else "",
+                 ", ".join(a.apps), f"fixed in {a.fixed_in}" if a.fixed_in else ""]
+        print(f"      {'; '.join(f for f in facts if f)}")
+        for sc in sorted(a.scores, key=ykcore._score_rank):
+            vector = f"  {C.dim}{sc['vector']}{C.rst}" if sc.get("vector") else ""
+            print(f"      {ykcore.score_text(sc)}{vector}")
+        if not a.scores:
+            none = "no CVSS score on NVD yet" if a.cves else "no CVE, so no CVSS score"
+            print(f"      {C.dim}{none}{C.rst}")
+        for rule in a.affected:
+            print(f"      affects {ykcore.describe_rule(rule)}")
+        if a.auto:
+            print(f"      {C.yel}read from yubico.com automatically; not reviewed by "
+                  f"hand{C.rst}")
+        if a.url:
+            print(f"      {C.dim}{a.url}{C.rst}")
+        print()
+    section(f"NOT ABOUT KEY FIRMWARE ({len(data.not_firmware)})")
+    width = max((len(i) for i in data.not_firmware), default=0)
+    for ysa_id in sorted(data.not_firmware, key=newest_first, reverse=True):
+        print(f"  {C.bld}{ysa_id:<{width}}{C.rst}  {data.not_firmware[ysa_id]}")
+        if data.not_firmware_urls.get(ysa_id):
+            print(f"      {C.dim}{data.not_firmware_urls[ysa_id]}{C.rst}")
+    if data.needs_review:
+        section(f"NEED A MANUAL LOOK ({len(data.needs_review)})")
+        for item in data.needs_review:
+            title = item.get("title") or item.get("reason", "")
+            print(f"  {C.yel}{item.get('id', '?')}{C.rst}  {title}")
+            if item.get("url"):
+                print(f"      {C.dim}{item['url']}{C.rst}")
+    print()
+    return 0
+
+
+# ---- --update-advisories ---------------------------------------------------------
+def not_changed(saved: bool, rebuild: bool) -> str:
+    if saved:
+        return "the downloaded advisory data was saved, but nothing was added from yubico.com"
+    if rebuild:
+        return ("the advisory data is still not usable (reinstall keydash or pass a "
+                "download with --advisories-url); the dashboard works without it")
+    return "the advisory data was not changed"
+
+
+def update_pki() -> int:
+    """-u step 4: Yubico's attestation roots and intermediates, for the genuineness check.
+    Saved only if Yubico's OpenPGP signature of the roots checks out."""
+    ykcore = load_core()
+    import ykgenuine
+
+    section("YUBICO CERTIFICATES")
+    base = os.environ.get("KEYDASH_PKI_URL") or ykgenuine.PKI_BASE_URL
+    key_url = os.environ.get("KEYDASH_SIGNING_KEY_URL") or ykgenuine.KEY_URL
+    agent = f"{SCRIPT_NAME}/{VERSION}"
+    up = ykgenuine.update_pki(lambda url: ykcore.fetch_bytes(url, agent), base, key_url)
+    for level, label, text in up.rows:
+        row(level, label, text)
+    print()
+    if not up.ok:
+        err(up.message)
+        return 1
+    print(f"{C.grn}{up.message}{C.rst}")
+    return 0
+
+
+def run_update(url_arg: str | None) -> int:
+    """-u, with the start and end times and how long it took."""
+    from datetime import datetime
+
+    start = datetime.now()
+    try:
+        rc = update_steps(url_arg)
+        return max(rc, update_pki())  # Yubico's certificates, whatever the advisories did
+    finally:
+        end = datetime.now()
+        secs = int((end - start).total_seconds())
+        took = f"{secs // 60}m {secs % 60:02d}s" if secs >= 60 else f"{secs}s"
+        print(f"{C.dim}Started {start:%Y-%m-%d %H:%M:%S}, finished "
+              f"{end:%Y-%m-%d %H:%M:%S} ({took}){C.rst}")
+
+
+def update_steps(url_arg: str | None) -> int:
+    from datetime import date
+
+    ykcore = load_core()
+    agent = f"{SCRIPT_NAME}/{VERSION}"
+    errors = 0
+    print(f"\n{C.bld}{C.blu}{SCRIPT_NAME} --update-advisories{C.rst}")
+    section("ADVISORY DATA")
+    data = ykcore.load_best_advisories()
+    url = url_arg or os.environ.get("KEYDASH_ADVISORIES_URL", ADVISORIES_URL)
+    repaired = False  # the unusable data was replaced by a download
+    rebuild = False  # the unusable data is rebuilt from yubico.com alone
+    saved = False  # a download was written to the local copy
+    if data.error:
+        # The download replaces broken data. Without one (no URL, or it cannot be
+        # fetched), the data is rebuilt from Yubico's own pages instead.
+        row("bad", "in use", data.error)
+        result = ykcore.update_advisories(url, ykcore.AdvisoryData(), agent) if url else None
+        if result is not None and result.status == "updated" and result.data:
+            row("good", "download", result.message)
+            data, repaired, saved = result.data, True, True
+        else:
+            why = result.message if result else "no download URL set"
+            row("warn", "download", f"{why}; rebuilding the data from yubico.com instead")
+            rebuild = True
+    else:
+        level, text = advisory_summary(data)
+        row(level, "in use", text)
+        more(f"{C.dim}{data.path}{C.rst}")
+    if rebuild:
+        raw = ykcore.empty_advisory_data()
+        data = ykcore.advisories_from_json(raw)
+    else:
+        raw = ykcore.read_raw(data.path)
+
+    # 1. The curated file, when there is a URL for it. Without one, or when the
+    #    download fails, the update carries on from yubico.com alone.
+    if repaired or rebuild:
+        pass
+    elif not url:
+        row("warn", "download", "no download URL set yet; updating from yubico.com instead")
+    else:
+        result = ykcore.update_advisories(url, data, agent)
+        if result.status == "updated" and result.data:
+            saved = True
+            row("good", "download", result.message)
+            data = result.data
+            raw = ykcore.read_raw(data.path)
+        elif result.status == "current":
+            row("good", "download", result.message)
+        elif result.status == "older":
+            row("warn", "download", result.message)
+        else:
+            row("warn", "download", f"{result.message}; updating from yubico.com instead")
+
+    # 2. Yubico's index: add what the data does not cover yet.
+    section("YUBICO.COM")
+    index_url = os.environ.get("KEYDASH_ADVISORY_INDEX_URL") or data.index_url \
+        or INDEX_URL
+    try:
+        page = ykcore.fetch_url(index_url, agent)
+    except OSError as e:
+        row("bad", "index", str(e))
+        print()
+        err("could not read Yubico's advisory index; " + not_changed(saved, rebuild))
+        return 1
+    listed = len(ykcore.listed_advisory_ids(page))
+    if not listed:
+        row("bad", "index", f"no advisory ids found on {index_url}; the page layout may "
+                            "have changed")
+        print()
+        err("could not read Yubico's advisory index; " + not_changed(saved, rebuild))
+        return 1
+    # A rebuild reads every advisory on the index, not just the newest few.
+    items = ykcore.refresh_from_index(raw, page, index_url, agent,
+                                      limit=1000 if rebuild else 25)
+    new_fw = [i for i in items if i.outcome == "firmware"]
+    review = [i for i in items if i.outcome == "review"]
+    row("good", "index", f"{listed} advisories listed on {index_url}")
+    if not items:
+        more("every one is already covered by the advisory data")
+    for it in items:
+        if it.outcome == "firmware":
+            row("warn", "added", f"{C.yel}{it.id}{C.rst} key firmware: {it.text}")
+            more(f"{C.dim}read from Yubico's page automatically; check it: {it.url}{C.rst}")
+        elif it.outcome == "software":
+            row("good", "recorded", f"{it.id} is not about key firmware: {it.text}")
+        else:
+            row("warn", "review", f"{C.yel}{it.id}{C.rst} could not be read: {it.text}")
+            more(f"{C.dim}{it.url}{C.rst}")
+
+    # 3. CVSS scores from NIST's NVD for advisories that do not have them yet.
+    nvd_url = os.environ.get("KEYDASH_NVD_URL") or ykcore.NVD_URL
+    looked_up = ykcore.fill_scores(raw, agent, nvd_url=nvd_url)
+    if looked_up:
+        section("NVD (CVSS SCORES)")
+        for ysa_id, text in looked_up:
+            level = "warn" if text.startswith(("could not", "no CVSS")) else "good"
+            row(level, "scores", f"{ysa_id}: {text}")
+
+    raw["checked"] = date.today().isoformat()
+    if rebuild and not raw["advisories"]:
+        print()
+        err("no firmware advisory on yubico.com could be read automatically, so there is "
+            "nothing to save; the advisory data is still not usable (reinstall keydash "
+            "or pass a download with --advisories-url)")
+        return 1
+    try:
+        path = ykcore.save_advisories(raw)
+    except OSError as e:
+        row("bad", "saved", str(e))
+        errors += 1
+    else:
+        row("good", "saved", path)
+
+    print()
+    if errors:
+        err(f"{errors} problem(s); see above")
+        return 1
+    parts = []
+    if new_fw:
+        parts.append(f"{len(new_fw)} new firmware advisory(ies) added; run "
+                     f"{SCRIPT_NAME} --check to see which keys they affect")
+    if review:
+        parts.append(f"{len(review)} advisory(ies) need a manual look (links above)")
+    if parts:
+        print(f"{C.grn}Updated.{C.rst} {C.yel}{'; '.join(parts)}.{C.rst}")
+    else:
+        print(f"{C.grn}Advisory data is up to date.{C.rst}")
+    return 0
+
+
+# ---- launching the TUI ---------------------------------------------------------
+def project_env() -> str:
+    """The environment uv uses for this project (its .venv, unless the user moved it)."""
+    where = os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv"
+    return os.path.realpath(os.path.join(HERE, where))
+
+
+def in_uv_env() -> bool:
+    """Running on this project's uv environment: its Python 3.15 with textual.
+
+    Any other Python, even a 3.15 that has textual, is not enough: the
+    dependencies must be the ones uv.lock pins.
+    """
+    if os.path.realpath(sys.prefix) != project_env() or sys.version_info < (3, 15):
+        return False
+    try:
+        import textual  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def reexec_in_uv_env(argv: list[str]) -> NoReturn:
+    """Re-run this script inside the project environment (Python 3.15 + textual).
+
+    The shebang only finds a python3 to start from. A public script cannot name
+    the clone's folder in its shebang, so keydash finds its own folder (through
+    any symlink) and asks uv to run it there.
+    """
+    if os.environ.get(REEXEC_ENV):
+        die(f"uv did not run keydash on Python 3.15 with textual in {project_env()}; "
+            f"try: uv sync --project {HERE}", 4)
+    uv = shutil.which("uv")
+    if not uv:
+        die(f"uv not found; install uv, then run: uv sync --project {HERE}", 4)
+    env = dict(os.environ, **{REEXEC_ENV: "1", "KEYDASH_NAME": SCRIPT_NAME})
+    script = os.path.realpath(__file__)
+    try:
+        os.execvpe(uv, [uv, "run", "--quiet", "--no-dev", "--project", HERE, "python", script,
+                        *argv], env)
+    except OSError as e:
+        die(f"could not start uv: {e}", 4)
+
+
+def main(argv: list[str]) -> int:
+    prescan_color(argv)
+    if not in_uv_env():
+        reexec_in_uv_env(argv)  # every command runs on the uv environment's Python
+    args = build_parser().parse_args(argv)
+    if args.help:
+        print(usage())
+        return 0
+    if args.version:
+        print(version_text())
+        return 0
+    if args.device is not None and not args.device.isdigit():
+        die(f"--device expects a serial number (digits), got '{args.device}'", 2)
+    if args.update_advisories:
+        return run_update(args.advisories_url)
+    if args.list_advisories:
+        return run_list_advisories()
+    if args.check:
+        return run_check(args.ykman)
+
+    probe = args.ykman if os.sep in args.ykman else shutil.which(args.ykman)
+    if not probe or not os.access(probe, os.X_OK):
+        die(f"ykman not found ('{args.ykman}'); install yubikey-manager or pass --ykman PATH", 3)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        die("the dashboard needs an interactive terminal (use --check for plain output)", 2)
+
+    sys.path.insert(0, HERE)
+    import yktui
+
+    try:
+        return yktui.run(
+            ykman_exe=args.ykman,
+            device=args.device,
+            theme=args.theme,
+            default_theme=DEFAULT_THEME,
+            version=VERSION,
+        )
+    except ValueError as e:
+        die(str(e), 2)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        sys.exit(130)

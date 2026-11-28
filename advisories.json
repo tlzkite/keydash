@@ -1,0 +1,411 @@
+{
+  "reviewed": "2026-11-27",
+  "source": "https://www.yubico.com/support/security-advisories/",
+  "index_url": "https://www.yubico.com/support/security-advisories/",
+  "notes": [
+    "Only advisories about YubiKey and Security Key firmware are listed, not desktop software.",
+    "Version ranges follow Yubico's advisory pages. 'from' and 'through' are inclusive, 'before' is exclusive.",
+    "Families are worked out from ykman's device name and firmware: yk5, yk5_fips, yk5_cspn, bio, security_key, yk4, fips4, neo. ykman does not name CSPN models, so yk5_cspn rules also match yk5 keys.",
+    "YubiKey firmware cannot be updated, so the fix for an affected key is a mitigation or a newer key.",
+    "reviewed_not_firmware lists the other advisories on Yubico's index, so the update check can tell a new advisory from one that was reviewed and does not apply to key firmware.",
+    "not_firmware_urls gives the page on yubico.com for each entry of reviewed_not_firmware.",
+    "scores lists the CVSS base scores from NVD's record of each CVE (nvd.nist.gov), with CVSS version, severity, vector and scorer (NIST, or the CNA or CISA-ADP when NIST has not scored it); keydash -u reads them again after 30 days. 'severity' is Yubico's own rating word; 'cvss' is the number on Yubico's page, kept for reference only."
+  ],
+  "advisories": [
+    {
+      "id": "YSA-2025-02",
+      "cves": [
+        "CVE-2025-29991"
+      ],
+      "published": "2025-04-02",
+      "title": "FIDO PIN/UV Auth Protocol Two out of conformance",
+      "severity": "Low",
+      "cvss": "2.2",
+      "url": "https://www.yubico.com/support/security-advisories/ysa-2025-02/",
+      "apps": [
+        "FIDO2"
+      ],
+      "affected": [
+        {
+          "family": "yk5",
+          "from": "5.4.1",
+          "through": "5.7.3"
+        },
+        {
+          "family": "yk5_fips",
+          "from": "5.4.1",
+          "through": "5.7.3"
+        },
+        {
+          "family": "yk5_cspn",
+          "versions": [
+            "5.4.2"
+          ]
+        },
+        {
+          "family": "bio",
+          "from": "5.5.0",
+          "through": "5.7.3"
+        },
+        {
+          "family": "security_key",
+          "from": "5.4.1",
+          "through": "5.7.3"
+        }
+      ],
+      "fixed_in": "5.7.4",
+      "when": "The FIDO2 PIN/UV auth protocol does not fully follow the spec. Yubico rates exploitation as difficult given the protocol's other protections.",
+      "action": "Be careful about which software you install, and keep physical control of the key.",
+      "scores": [
+        {
+          "cve": "CVE-2025-29991",
+          "source": "MITRE",
+          "version": "3.1",
+          "score": "2.2",
+          "severity": "LOW",
+          "vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:N/I:L/A:N"
+        }
+      ],
+      "scores_checked": "2026-11-27"
+    },
+    {
+      "id": "YSA-2024-03",
+      "cves": [
+        "CVE-2024-45678"
+      ],
+      "published": "2024-09-03",
+      "title": "Infineon ECDSA private key recovery (EUCLEAK)",
+      "severity": "Moderate",
+      "cvss": "4.9",
+      "url": "https://www.yubico.com/support/security-advisories/ysa-2024-03/",
+      "apps": [
+        "FIDO2",
+        "PIV (ECC keys)",
+        "OpenPGP (ECC keys)"
+      ],
+      "affected": [
+        {
+          "family": "yk5",
+          "before": "5.7.0"
+        },
+        {
+          "family": "yk5_fips",
+          "before": "5.7.0"
+        },
+        {
+          "family": "yk5_cspn",
+          "before": "5.7.0"
+        },
+        {
+          "family": "bio",
+          "before": "5.7.2"
+        },
+        {
+          "family": "security_key",
+          "before": "5.7.0",
+          "from": "5.0.0"
+        }
+      ],
+      "fixed_in": "5.7.0 (Bio: 5.7.2)",
+      "when": "Needs physical possession of the key and specialized equipment, and may also need the PIN or account password.",
+      "action": "Keep physical control and remove a lost key from your accounts. For PIV and OpenPGP signing, prefer RSA or Ed25519 keys over ECDSA.",
+      "scores": [
+        {
+          "cve": "CVE-2024-45678",
+          "source": "NIST",
+          "version": "3.1",
+          "score": "4.2",
+          "severity": "MEDIUM",
+          "vector": "CVSS:3.1/AV:P/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        },
+        {
+          "cve": "CVE-2024-45678",
+          "source": "CISA-ADP",
+          "version": "3.1",
+          "score": "4.2",
+          "severity": "MEDIUM",
+          "vector": "CVSS:3.1/AV:P/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        }
+      ],
+      "scores_checked": "2026-11-27"
+    },
+    {
+      "id": "YSA-2024-02",
+      "cves": [
+        "CVE-2024-35311"
+      ],
+      "published": "2024-05-21",
+      "title": "FIDO relying party enumeration",
+      "severity": "Low",
+      "cvss": "3.3",
+      "url": "https://www.yubico.com/support/security-advisories/ysa-2024-02/",
+      "apps": [
+        "FIDO2 (discoverable credentials)"
+      ],
+      "affected": [
+        {
+          "family": "yk5",
+          "through": "5.4.3"
+        },
+        {
+          "family": "security_key",
+          "from": "5.0.0",
+          "through": "5.4.3"
+        },
+        {
+          "family": "bio",
+          "through": "5.6.3"
+        },
+        {
+          "family": "yk5_fips",
+          "through": "5.4.3"
+        },
+        {
+          "family": "yk5_cspn",
+          "versions": [
+            "5.4.2"
+          ]
+        }
+      ],
+      "fixed_in": "5.7.0 (Bio: 5.6.4, FIPS: 5.7.2)",
+      "when": "Someone with the key, or local access to the computer or phone it is used with, can list which sites have passkeys on it. Non-discoverable credentials are not affected.",
+      "action": "Keep physical control of the key. Prefer non-discoverable credentials where a site offers them.",
+      "scores": [
+        {
+          "cve": "CVE-2024-35311",
+          "source": "CISA-ADP",
+          "version": "3.1",
+          "score": "3.3",
+          "severity": "LOW",
+          "vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+        }
+      ],
+      "scores_checked": "2026-11-27"
+    },
+    {
+      "id": "YSA-2020-04",
+      "cves": [
+        "CVE-2020-15001"
+      ],
+      "published": "2020-07-08",
+      "title": "OTP access code not checked for NDEF updates",
+      "severity": "Moderate",
+      "cvss": "4.9",
+      "url": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2020-04/",
+      "apps": [
+        "OTP over NFC"
+      ],
+      "affected": [
+        {
+          "family": "yk5",
+          "names": [
+            "YubiKey 5 NFC"
+          ],
+          "from": "5.0.0",
+          "through": "5.2.6"
+        },
+        {
+          "family": "yk5",
+          "names": [
+            "YubiKey 5 NFC"
+          ],
+          "from": "5.3.0",
+          "through": "5.3.1"
+        }
+      ],
+      "fixed_in": "",
+      "when": "Only matters if you set an OTP access code to protect the OTP slots.",
+      "action": "Turn off OTP over NFC, or rotate a static password stored in an OTP slot.",
+      "scores": [
+        {
+          "cve": "CVE-2020-15001",
+          "source": "NIST",
+          "version": "3.1",
+          "score": "5.3",
+          "severity": "MEDIUM",
+          "vector": "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        },
+        {
+          "cve": "CVE-2020-15001",
+          "source": "NIST",
+          "version": "2.0",
+          "score": "2.9",
+          "severity": "LOW",
+          "vector": "AV:A/AC:M/Au:N/C:P/I:N/A:N"
+        }
+      ],
+      "scores_checked": "2026-11-27"
+    },
+    {
+      "id": "YSA-2019-02",
+      "cves": [],
+      "published": "2019-06-13",
+      "title": "Reduced initial randomness on YubiKey FIPS (4 Series)",
+      "severity": "",
+      "cvss": "",
+      "url": "https://www.yubico.com/support/security-advisories/ysa-2019-02/",
+      "apps": [
+        "FIDO U2F",
+        "PIV",
+        "OATH",
+        "OpenPGP"
+      ],
+      "affected": [
+        {
+          "family": "fips4",
+          "versions": [
+            "4.4.2",
+            "4.4.4"
+          ]
+        }
+      ],
+      "fixed_in": "4.4.5",
+      "when": "Affects the first operations after the key powers up (waking from sleep counts as power-up).",
+      "action": "Yubico ran a replacement program through a support ticket.",
+      "scores": []
+    },
+    {
+      "id": "YSA-2018-01",
+      "cves": [],
+      "published": "2018-01-16",
+      "title": "OATH applet password on YubiKey NEO",
+      "severity": "Moderate",
+      "cvss": "",
+      "url": "https://www.yubico.com/support/security-advisories/ysa-2018-01/",
+      "apps": [
+        "OATH"
+      ],
+      "affected": [
+        {
+          "family": "neo",
+          "before": "3.5.0"
+        }
+      ],
+      "fixed_in": "3.5.0",
+      "when": "Only matters if an OATH password is set and someone has the key.",
+      "action": "No fix is possible on an affected NEO. The replacement program ended 2019-04-01.",
+      "scores": []
+    },
+    {
+      "id": "YSA-2017-01",
+      "cves": [
+        "CVE-2017-15361"
+      ],
+      "published": "2017-10-16",
+      "title": "Infineon weak RSA key generation (ROCA)",
+      "severity": "",
+      "cvss": "",
+      "url": "https://www.yubico.com/support/security-advisories/ysa-2017-01/",
+      "apps": [
+        "PIV (RSA)",
+        "OpenPGP (RSA)"
+      ],
+      "affected": [
+        {
+          "family": "yk4",
+          "from": "4.2.6",
+          "through": "4.3.4"
+        }
+      ],
+      "fixed_in": "4.3.5",
+      "when": "RSA keys generated on the key are weak and can be factored. ECC keys and RSA keys imported from outside are not affected.",
+      "action": "Replace RSA keys generated on the key: use ECC, or generate RSA off the key and import it. See https://www.yubico.com/keycheck/.",
+      "scores": [
+        {
+          "cve": "CVE-2017-15361",
+          "source": "NIST",
+          "version": "3.0",
+          "score": "5.9",
+          "severity": "MEDIUM",
+          "vector": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        },
+        {
+          "cve": "CVE-2017-15361",
+          "source": "NIST",
+          "version": "2.0",
+          "score": "4.3",
+          "severity": "MEDIUM",
+          "vector": "AV:N/AC:M/Au:N/C:P/I:N/A:N"
+        }
+      ],
+      "scores_checked": "2026-11-27"
+    },
+    {
+      "id": "YSA-2015-1",
+      "cves": [
+        "CVE-2015-3298"
+      ],
+      "published": "2015-04-14",
+      "title": "YubiKey NEO OpenPGP PIN check",
+      "severity": "",
+      "cvss": "",
+      "url": "https://developers.yubico.com/ykneo-openpgp/SecurityAdvisory%202015-04-14.html",
+      "apps": [
+        "OpenPGP"
+      ],
+      "affected": [
+        {
+          "family": "neo"
+        }
+      ],
+      "fixed_in": "OpenPGP applet 1.0.10",
+      "when": "Only NEOs whose OpenPGP applet is older than 1.0.10. The firmware version does not show this, so check the applet version.",
+      "action": "Check the applet version as the advisory describes. The replacement program ended 2019-04-18.",
+      "scores": [
+        {
+          "cve": "CVE-2015-3298",
+          "source": "NIST",
+          "version": "3.1",
+          "score": "8.8",
+          "severity": "HIGH",
+          "vector": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        },
+        {
+          "cve": "CVE-2015-3298",
+          "source": "NIST",
+          "version": "2.0",
+          "score": "5.8",
+          "severity": "MEDIUM",
+          "vector": "AV:A/AC:L/Au:N/C:P/I:P/A:P"
+        }
+      ],
+      "scores_checked": "2026-11-27"
+    }
+  ],
+  "reviewed_not_firmware": {
+    "YSA-2026-02": "webauthn-server-core library; no Yubico hardware affected",
+    "YSA-2026-01": "libfido2, python-fido2 and YubiKey Manager on Windows (DLL search path)",
+    "YSA-2025-01": "pam-u2f; no hardware affected",
+    "YSA-2024-01": "YubiKey Manager GUI privilege escalation (software)",
+    "YSA-2023-01": "PKCS11 module of the YubiHSM 2 SDK",
+    "YSA-2021-04": "yubihsm-shell in the YubiHSM 2 SDK",
+    "YSA-2021-03": "pam-u2f 1.1.0",
+    "YSA-2021-02": "yubihsm-connector in the YubiHSM 2 SDK",
+    "YSA-2021-01": "yubihsm-shell in the YubiHSM 2 SDK",
+    "YSA-2020-06": "yubihsm-shell in the YubiHSM 2 SDK",
+    "YSA-2020-3": "libykpiv 2.0.0 and earlier (Yubico PIV Tool, Smart Card Minidriver); same page as YSA-2020-02",
+    "YSA-2020-02": "libykpiv 2.0.0 and earlier (Yubico PIV Tool, Smart Card Minidriver)",
+    "YSA-2020-01": "YubiKey Validation Server 2.39 and earlier",
+    "YSA-2019-01": "YubiKey NEO Manager and other desktop software",
+    "YSA-2018-03": "libykpiv before 1.6.0 (Yubico PIV Tool)",
+    "YSA-2018-02": "WebUSB in Chrome bypassing the U2F origin check (browser issue)"
+  },
+  "not_firmware_urls": {
+    "YSA-2026-02": "https://www.yubico.com/support/security-advisories/ysa-2026-02/",
+    "YSA-2026-01": "https://www.yubico.com/support/security-advisories/ysa-2026-01/",
+    "YSA-2025-01": "https://www.yubico.com/support/security-advisories/ysa-2025-01/",
+    "YSA-2024-01": "https://www.yubico.com/support/security-advisories/ysa-2024-01/",
+    "YSA-2023-01": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2023-01",
+    "YSA-2021-04": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2021-04/",
+    "YSA-2021-03": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2021-03/",
+    "YSA-2021-02": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2021-02/",
+    "YSA-2021-01": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2021-01/",
+    "YSA-2020-06": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2020-06/",
+    "YSA-2020-3": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2020-02/",
+    "YSA-2020-02": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2020-02/",
+    "YSA-2020-01": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2020-01/",
+    "YSA-2019-01": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2019-01/",
+    "YSA-2018-03": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2018-03/",
+    "YSA-2018-02": "https://www.yubico.com/support/issue-rating-system/security-advisories/ysa-2018-02/"
+  }
+}
